@@ -154,6 +154,40 @@ public class WorkerRole : RoleEntryPoint
 }
 ```
 
+## Provider implementation example
+```csharp
+public class AzureBlobStorageProvider : IStorageProvider
+{
+    private string name;
+    private AzureBlobStorageOptions options;
+
+    public AzureBlobStorageProvider(string name, IOptions<AzureBlobStorageOptions> options, ISomeInjectedService injectedService)
+    {
+        this.name = name;
+        this.options = optionsAccessor.Value;
+    }
+
+    public Task Start() { ... }
+
+    public Task Stop() { ... }
+
+    public override string ToString()
+    {
+        // Since there will not be a declarative XML config, have providers themselve provide a friendly string that can be used for troubleshooting and outputting to the log
+        return $"{this.GetType().Name}: {this.name} - {this.options.ConnectionString}";
+    }
+}
+
+public class AzureBlobStorageOptions : IConfigureSerializer
+{
+    public string ConnectionString { get; set; }
+    public string ContainerName { get; set; }
+    public IExternalSerializer Serializer { get; set; }
+}
+```
+
+Notice the lack of the `Init` method (which in the current version receives the configuration property bag and a runtime to be able to resolve services (service location as opposed to dependency injection). The current approach also requires a parameterless constructor, whilst in the proposed version the provider is injected with its name, strongly typed options specific to that named provider, and any number of services coming from the container. 
+
 ## Unit testing
 Since we are getting rid of the serializable `ClusterConfiguration`, in order to set up the test cluster, developers will be encouraged to use a custom Startup type to configure it. The `TestCluster` infrastructure will support passing declarative settings to all silos in the cluster by leveraging the Configuration subsystem, so not all the configuration need to be statically determined by each silo individually.
 
