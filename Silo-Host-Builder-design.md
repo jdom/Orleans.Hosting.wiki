@@ -161,7 +161,7 @@ public class AzureBlobStorageProvider : IStorageProvider
     private string name;
     private AzureBlobStorageOptions options;
 
-    public AzureBlobStorageProvider(string name, IOptions<AzureBlobStorageOptions> options, ISomeInjectedService injectedService)
+    public AzureBlobStorageProvider(string name, IOptions<AzureBlobStorageOptions> optionsAccessor, ISomeInjectedService injectedService)
     {
         this.name = name;
         this.options = optionsAccessor.Value;
@@ -186,7 +186,8 @@ public class AzureBlobStorageOptions : IConfigureSerializer
 }
 ```
 
-Notice the lack of the `Init` method (which in the current version receives the configuration property bag and a runtime to be able to resolve services (service location as opposed to dependency injection). The current approach also requires a parameterless constructor, whilst in the proposed version the provider is injected with its name, strongly typed options specific to that named provider, and any number of services coming from the container. 
+Notice the lack of the `Init` method (which in the current version receives the configuration property bag and a runtime to be able to resolve services (service location as opposed to dependency injection). The current approach also requires a parameterless constructor, whilst in the proposed version the provider is injected with its name, strongly typed options specific to that named provider, and any number of services coming from the container.
+Each provider is free to store the `IOptions<TOptions>` and subscribe to changes if that is appropriate, otherwise they can just access and read the options at activation time, which will likely be how we do our first migration to the new system, since it's how it works today.
 
 ## Unit testing
 Since we are getting rid of the serializable `ClusterConfiguration`, in order to set up the test cluster, developers will be encouraged to use a custom Startup type to configure it. The `TestCluster` infrastructure will support passing declarative settings to all silos in the cluster by leveraging the Configuration subsystem, so not all the configuration need to be statically determined by each silo individually.
@@ -207,8 +208,13 @@ public static void Main(string[] args)
 ```
 There is no need to specify a Startup type when using this approach.
 
+## Changes to stream providers dynamic reconfiguration
+Short version: we'll still allow adding and removing stream providers dynamically at the silo-level, but not automatically propagate the changes to the entire cluster. Each silo should implement this at the application level (ie: by all polling an external store with this information and reacting similarly).
+Long version: This is a niche feature that we added not so long ago, but since there will be changes to it, I wanted to make them explicit. Currently there is a way to use the ManagementGrain to add new stream providers after the cluster started (or remove existing ones). This call receives an updated `ProviderCategoryConfiguration` (part of the legacy configuration oject) with the new stream providers included, and it serializes it and sends it to all the silos in the cluster. They would then deserialize it and add or remove the new/removed providers in the list (but wouldn't update if there's changes in the existing running providers).
+Since this is a strange feature that can have unforseen consequences if a particular silo misses an update (because it was restarted, etc) and requires app-level code to have configurations in sync, we are considering dropping the feature. We will still provide an API to add or remove stream providers at runtime, but this can be done at the silo level, not at the cluster level. That means that all silos in a cluster should be polling for a certain external config change that would trigger addition or removal of a stream providers if their domain requires so. This removes the constraint that the entire configuration for each stream provider implementation must be serializable, which we are moving away from with the builder approach.
+
 ## Working prototype
 For the curious, I created a prototype that runs (although doesn't really hosts Orleans, just validates that configuration flows correctly to the right providers, and that the extension methods that take delegates are indeed achievable and not just hand-waving a design).
 The prototype references the [Microsoft.AspNetCore.Hosting](https://www.nuget.org/packages/Microsoft.AspNetCore.Hosting/) package to avoid copying a few of the hosting classes, but in the real implementation we intend not to do so to avoid confusion with namespaces and other non-Orleans related hosting abstractions, and just copy from their sources and adapt them. Ideally at some point we can converge if they provide a hosting abstraction not so tightly coupled to ASP.NET, as is being discussed [here](https://github.com/aspnet/Hosting/issues/889).
 
-The protoype is in [jdom/Orleans.Hosting](https://github.com/jdom/Orleans.Hosting/tree/master/MyOrleansHost).
+The prototype is in [jdom/Orleans.Hosting](https://github.com/jdom/Orleans.Hosting/tree/master/MyOrleansHost).
